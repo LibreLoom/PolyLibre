@@ -1,0 +1,1969 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>PolyLibre R1 | Studio</title>
+    
+    <!-- 1. Error Reporting (Must be first) -->
+    <script>
+        window.polylibreStartTime = Date.now();
+        function logErrorToScreen(msg, type = 'ERROR') {
+            const loader = document.getElementById('loader');
+            const status = document.getElementById('status');
+            const bar = document.querySelector('.loader-bar');
+            if (loader) {
+                if(status) { status.innerText = "Initialization Failed"; status.style.color = "var(--c-danger)"; }
+                if(bar) bar.style.display = 'none';
+                let log = document.getElementById('app-log');
+                if (!log) {
+                    log = document.createElement('div');
+                    log.id = 'app-log';
+                    const dangerColor = getComputedStyle(document.documentElement).getPropertyValue('--c-danger').trim();
+                    log.style.cssText = `margin-top:20px; padding:15px; background:rgba(50,0,0,0.9); color:${dangerColor}; font-family:monospace; font-size:11px; width:90%; max-width:600px; border:1px solid ${dangerColor}; white-space:pre-wrap; text-align:left; overflow-x:auto; border-radius:4px; user-select:text; -webkit-user-select:text; pointer-events:auto;`;
+                    loader.appendChild(log);
+                    const copyBtn = document.createElement('button');
+                    copyBtn.innerText = "Copy Log";
+                    const accentColor = getComputedStyle(document.documentElement).getPropertyValue('--c-accent').trim();
+                    const bgColor = getComputedStyle(document.documentElement).getPropertyValue('--c-bg').trim();
+                    copyBtn.style.cssText = `margin-top:10px; background:${accentColor}; color:${bgColor}; border:none; padding:8px 16px; cursor:pointer; font-family:monospace; border-radius:4px; pointer-events:auto;`;
+                    copyBtn.onclick = () => { navigator.clipboard.writeText(log.innerText).then(() => alert('Copied to clipboard')); };
+                    loader.appendChild(copyBtn);
+                }
+                log.innerText += `[${type}] ${msg}\n`;
+            }
+            console.error(msg);
+        }
+        window.onerror = (msg, url, line, col) => logErrorToScreen(`${msg}\nLine: ${line}:${col}`, 'SCRIPT');
+        window.addEventListener('unhandledrejection', e => logErrorToScreen(e.reason?.message || 'Unknown', 'PROMISE'));
+    </script>
+
+    <!-- 2. Import Map (Must be before any module scripts) -->
+    <script type="importmap">
+        {
+            "imports": {
+                "three": "https://esm.sh/three@0.160.0",
+                "three/addons/": "https://esm.sh/three@0.160.0/examples/jsm/",
+                "three-bvh-csg": "https://esm.sh/three-bvh-csg@0.0.16?deps=three@0.160.0"
+            }
+        }
+    </script>
+
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link href="https://fonts.googleapis.com/css2?family=Noto+Sans:wght@400;700&family=Space+Mono:wght@400;700&display=swap" rel="stylesheet">
+
+    <style>
+        :root {
+            /* Variables populated by UI class - NO DEFAULTS, JS sets these immediately */
+            --c-bg: #ffffff;
+            --c-fg: #000000;
+            --c-accent: #767676;
+            --c-danger: #ff4444; /* Only exception - danger red is universal */
+            --c-highlight: #ffffff; /* Will be derived by JS from fg color */
+            --c-workplane: #ffffff; /* Will be derived by JS from highlight */
+            
+            --f-mono: 'Space Mono', monospace;
+            --f-sans: 'Noto Sans', sans-serif;
+            --rad-pill: 999px;
+            --rad-card: 16px;
+            --shadow: 0 12px 24px rgba(0,0,0,0.15);
+        }
+
+        * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; user-select: none; }
+        
+        body {
+            margin: 0; overflow: hidden;
+            background: var(--c-bg); color: var(--c-fg);
+            font-family: var(--f-sans);
+            transition: background 0.3s ease, color 0.3s ease;
+        }
+        
+        #loader {
+            position: fixed; inset: 0; background: var(--c-bg); z-index: 9999;
+            display: flex; flex-direction: column; align-items: center; justify-content: center;
+            font-family: var(--f-mono); padding: 20px; text-align: center; color: var(--c-fg);
+        }
+        .loader-bar { width: 200px; height: 4px; background: var(--c-accent); margin: 20px 0; position: relative; overflow: hidden; border-radius: 2px; }
+        .loader-fill { position: absolute; top: 0; left: 0; height: 100%; width: 50%; background: var(--c-fg); animation: load 1s infinite ease-in-out; }
+        @keyframes load { 0% { left: -50%; } 100% { left: 100%; } }
+        #status { font-size: 12px; color: var(--c-accent); margin-top: 10px; }
+
+        #viewport { position: absolute; inset: 0; z-index: 0; }
+        .ui-layer {
+            position: absolute; inset: 0; pointer-events: none; z-index: 10;
+            display: flex; flex-direction: column; justify-content: space-between; padding: 16px;
+        }
+        .pointer-auto { pointer-events: auto; }
+
+        .header { display: flex; justify-content: space-between; align-items: center; }
+        .logo { font-family: var(--f-mono); font-weight: 700; font-size: 1.4rem; letter-spacing: -1px; color: var(--c-fg); pointer-events: auto;}
+        
+        .toolbar-wrap { display: flex; justify-content: center; position: relative; perspective: 1000px; }
+        .toolbar {
+            background: var(--c-bg); border: 2px solid var(--c-fg); border-radius: var(--rad-pill);
+            padding: 0 12px; height: 64px; display: flex; align-items: center; gap: 4px;
+            box-shadow: var(--shadow); max-width: 100%; overflow-x: auto;
+            transition: background 0.3s, border-color 0.3s;
+        }
+
+        .btn {
+            background: none; border: none; padding: 0 14px; 
+            height: 40px; cursor: pointer; color: var(--c-fg); font-family: var(--f-mono); font-size: 11px;
+            display: flex; flex-direction: column; align-items: center; justify-content: center;
+            gap: 4px; white-space: nowrap; transition: 0.2s; border-radius: var(--rad-pill);
+        }
+        .btn:hover { background: var(--c-accent); color: var(--c-bg); }
+        .btn.active { background: var(--c-fg); color: var(--c-bg); }
+        .btn.active-tool { background: var(--c-workplane) !important; color: var(--c-bg) !important; border-color:var(--c-workplane) !important; }
+        .btn.active-measure { background: var(--c-highlight) !important; color: var(--c-bg) !important; }
+        .btn svg { width: 18px; height: 18px; fill: currentColor; }
+        
+        .header .btn { display: flex !important; flex-direction: row !important; height: 32px !important; gap: 8px !important; padding: 0 16px !important; align-items: center !important; }
+        .btn-danger { color: var(--c-danger); border: 1px solid var(--c-danger); }
+        .btn-danger:hover { background: var(--c-danger); color: var(--c-bg); }
+
+        .divider { width: 1px; height: 24px; background: var(--c-accent); margin: 0 6px; opacity: 0.5; }
+        .color-dot { width: 28px; height: 28px; border-radius: 50%; border: 2px solid var(--c-fg); position: relative; overflow: hidden; }
+        input[type="color"] { position: absolute; top: -50%; left: -50%; width: 200%; height: 200%; border: none; padding: 0; cursor: pointer; }
+
+        .prop-panel {
+            position: absolute; right: 16px; top: 80px; bottom: 100px; width: 260px;
+            background: var(--c-bg); border: 2px solid var(--c-fg); border-radius: var(--rad-card);
+            padding: 20px; transform: translateX(120%); transition: transform 0.3s cubic-bezier(0.16, 1, 0.3, 1);
+            z-index: 20; overflow-y: auto; pointer-events: auto;
+        }
+        .prop-panel.show { transform: translateX(0); }
+        .prop-section { margin-bottom: 24px; }
+        .prop-title { font-family: var(--f-mono); font-size: 11px; font-weight: bold; color: var(--c-accent); border-bottom: 1px solid var(--c-accent); padding-bottom: 6px; margin-bottom: 12px; letter-spacing: 1px; }
+        .prop-row { display: flex; align-items: center; margin-bottom: 8px; font-size: 12px; }
+        .prop-label { width: 90px; color: var(--c-fg); opacity: 0.8; font-family: var(--f-sans); font-size: 11px; }
+        .prop-inputs { flex: 1; display: flex; gap: 4px; align-items: center; justify-content: flex-end; }
+        .prop-input { 
+            flex: 1; background: transparent; border: 1px solid var(--c-accent); color: var(--c-fg); 
+            padding: 4px; font-family: var(--f-mono); font-size: 11px; border-radius: 4px; width: 0; text-align: right;
+        }
+        .prop-input:focus { border-color: var(--c-fg); outline: none; background: var(--c-accent); color: var(--c-bg); }
+
+        .popover {
+            position: absolute; bottom: 80px; left: 50%; 
+            background: var(--c-bg); border: 2px solid var(--c-fg);
+            border-radius: var(--rad-card); padding: 20px; 
+            box-shadow: var(--shadow); z-index: 20;
+            display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; width: 380px;
+            opacity: 0; visibility: hidden;
+            transform: translateX(-50%) scale(0.9) translateY(10px);
+            transition: opacity 0.2s ease, transform 0.25s cubic-bezier(0.34, 1.56, 0.64, 1), visibility 0.2s, background 0.3s, border-color 0.3s;
+        }
+        .popover.show { opacity: 1; visibility: visible; transform: translateX(-50%) scale(1) translateY(0); }
+        .popover-title { font-size: 11px; font-weight:bold; color: var(--c-accent); letter-spacing: 1px; border-bottom: 1px solid var(--c-accent); padding-bottom: 4px; display:block; margin-bottom:8px; grid-column: 1 / -1; }
+        .popover-section { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-bottom: 12px; }
+
+        .shape-btn {
+            width: 100%; aspect-ratio: 1; border: 1px solid var(--c-accent); border-radius: 8px;
+            display: flex; flex-direction: column; align-items: center; justify-content: center;
+            font-size: 10px; font-family: var(--f-mono); cursor: pointer; transition: 0.2s; color: var(--c-fg); text-align:center;
+        }
+        .shape-btn:hover { background: var(--c-accent); color: var(--c-bg); transform: scale(1.05); }
+        .shape-btn svg { width: 24px; height: 24px; margin-bottom: 6px; fill: currentColor; }
+
+        #measure-label {
+            position: absolute; pointer-events: none; 
+            background: var(--c-highlight); color: var(--c-bg);
+            padding: 6px 12px; border-radius: 6px; font-family: var(--f-mono); font-size: 13px; font-weight: bold;
+            display: none; z-index: 50; transform: translate(-50%, -100%);
+            box-shadow: 0 4px 12px rgba(0,0,0,0.3);
+            border: 2px solid var(--c-bg);
+            white-space: nowrap;
+        }
+        #measure-label::after {
+            content: '';
+            position: absolute;
+            bottom: -6px;
+            left: 50%;
+            transform: translateX(-50%);
+            width: 0;
+            height: 0;
+            border-left: 6px solid transparent;
+            border-right: 6px solid transparent;
+            border-top: 6px solid var(--c-highlight);
+        }
+
+        .modal-overlay {
+            position: fixed; inset: 0; background: rgba(0,0,0,0.5); backdrop-filter: blur(4px);
+            z-index: 100; display: flex; align-items: center; justify-content: center; pointer-events: none;
+            opacity: 0; visibility: hidden; transition: opacity 0.3s ease, visibility 0.3s ease;
+        }
+        .modal-overlay.open { opacity: 1; visibility: visible; pointer-events: auto; }
+        .modal {
+            background: var(--c-bg); color: var(--c-fg);
+            border: 2px solid var(--c-fg); border-radius: var(--rad-card);
+            padding: 32px; width: 90%; max-width: 400px;
+            transform: scale(0.9); opacity: 0;
+            transition: transform 0.3s cubic-bezier(0.18, 0.89, 0.32, 1.28), opacity 0.3s ease, border-color 0.3s;
+        }
+        .modal-overlay.open .modal { transform: scale(1); opacity: 1; }
+        .modal-row { display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px; font-size: 14px; }
+        .theme-picker { width: 50px; height: 28px; border: 1px solid var(--c-fg); border-radius: 4px; overflow: hidden; position: relative; }
+        .theme-select { background: transparent; border: 1px solid var(--c-fg); color: var(--c-fg); font-family: var(--f-mono); font-size: 12px; padding: 4px; border-radius: 4px; outline: none; cursor: pointer; }
+        .theme-select option { background: var(--c-bg); color: var(--c-fg); }
+        .toast {
+            position: fixed; top: 100px; left: 50%; transform: translateX(-50%);
+            background: var(--c-fg); color: var(--c-bg); padding: 12px 24px;
+            border-radius: var(--rad-pill); font-family: var(--f-sans); font-weight: bold;
+            opacity: 0; pointer-events: none; transition: 0.3s; z-index: 100; text-align: center;
+        }
+        .toast.show { opacity: 1; pointer-events: auto; }
+        #file-input { display: none; }
+        
+        kbd {
+            display: inline-block;
+            padding: 3px 6px;
+            font-family: var(--f-mono);
+            font-size: 10px;
+            color: var(--c-fg);
+            background: var(--c-bg);
+            border: 1px solid var(--c-fg);
+            border-radius: 3px;
+            box-shadow: 0 1px 0 var(--c-accent);
+            white-space: nowrap;
+        }
+    </style>
+</head>
+<body>
+
+    <div id="loader">
+        <div style="font-weight:bold; font-size:20px;">POLYLIBRE</div>
+        <div class="loader-bar"><div class="loader-fill"></div></div>
+        <div id="status">Connecting to Libraries...</div>
+    </div>
+
+    <input type="file" id="file-input" accept=".stl,.obj,.polyproj">
+    <div id="viewport"></div>
+    <div id="measure-label">0.00</div>
+
+    <div class="ui-layer">
+        <div class="header pointer-auto">
+            <div class="logo">POLYLIBRE <span style="font-size:0.5em; opacity:0.5;">R1</span></div>
+            <div style="display:flex; gap:8px; align-items: center;">
+                <button class="btn" onclick="window.io.openProject()">Open</button>
+                <button class="btn" onclick="window.io.saveProject()" id="btn-save">Save</button>
+                <div class="divider"></div>
+                <button class="btn" onclick="window.io.triggerImport()">Import</button>
+                <button class="btn" onclick="window.io.exportSTL()">Export STL</button>
+                <button class="btn" onclick="window.ui.toggleSettings()">Settings</button>
+            </div>
+        </div>
+        <div id="toast" class="toast"></div>
+
+        <!-- Properties Panel -->
+        <div id="prop-panel" class="prop-panel">
+            <div class="prop-section">
+                <div class="prop-title">APPEARANCE</div>
+                <div class="prop-row">
+                    <div class="prop-label">Color</div>
+                    <div class="prop-inputs">
+                        <div class="color-dot"><input type="color" id="prop-col-picker" oninput="window.app.setColor(this.value)" onchange="window.app.saveState()"></div>
+                    </div>
+                </div>
+                <div class="prop-row">
+                    <div class="prop-label">Is Hole</div>
+                    <div class="prop-inputs">
+                        <input type="checkbox" id="prop-hole-check" onchange="window.app.toggleHole()">
+                    </div>
+                </div>
+            </div>
+
+            <div class="prop-section">
+                <div class="prop-title">TRANSFORM</div>
+                <div class="prop-row">
+                    <div class="prop-label">Position</div>
+                    <div class="prop-inputs">
+                        <input class="prop-input" id="p-px" type="number" step="0.5" onchange="window.app.updateTransform('pos', 'x', this.value)">
+                        <input class="prop-input" id="p-py" type="number" step="0.5" onchange="window.app.updateTransform('pos', 'y', this.value)">
+                        <input class="prop-input" id="p-pz" type="number" step="0.5" onchange="window.app.updateTransform('pos', 'z', this.value)">
+                    </div>
+                </div>
+                <div class="prop-row">
+                    <div class="prop-label">Rotation</div>
+                    <div class="prop-inputs">
+                        <input class="prop-input" id="p-rx" type="number" step="15" onchange="window.app.updateTransform('rot', 'x', this.value)">
+                        <input class="prop-input" id="p-ry" type="number" step="15" onchange="window.app.updateTransform('rot', 'y', this.value)">
+                        <input class="prop-input" id="p-rz" type="number" step="15" onchange="window.app.updateTransform('rot', 'z', this.value)">
+                    </div>
+                </div>
+                <div class="prop-row">
+                    <div class="prop-label">Scale</div>
+                    <div class="prop-inputs">
+                        <input class="prop-input" id="p-sx" type="number" step="0.1" onchange="window.app.updateTransform('scl', 'x', this.value)">
+                        <input class="prop-input" id="p-sy" type="number" step="0.1" onchange="window.app.updateTransform('scl', 'y', this.value)">
+                        <input class="prop-input" id="p-sz" type="number" step="0.1" onchange="window.app.updateTransform('scl', 'z', this.value)">
+                    </div>
+                </div>
+            </div>
+
+            <div class="prop-section" id="geom-section" style="display:none;">
+                <div class="prop-title">PARAMETERS</div>
+                <div id="geom-inputs"></div>
+            </div>
+        </div>
+        
+        <div class="toolbar-wrap pointer-auto">
+            <!-- Shapes Menu -->
+            <div class="popover" id="shape-menu">
+                <div class="popover-title">PRIMITIVES</div>
+                <div class="popover-section">
+                    <div class="shape-btn" onclick="window.app.add('box')"><svg viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="2" stroke="currentColor" fill="none" stroke-width="2"/></svg>Box</div>
+                    <div class="shape-btn" onclick="window.app.add('cylinder')"><svg viewBox="0 0 24 24"><path d="M12 4c-4.4 0-8 1.8-8 4v8c0 2.2 3.6 4 8 4s8-1.8 8-4V8c0-2.2-3.6-4-8-4z" stroke="currentColor" fill="none" stroke-width="2"/></svg>Cyl</div>
+                    <div class="shape-btn" onclick="window.app.add('sphere')"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8" stroke="currentColor" fill="none" stroke-width="2"/></svg>Sph</div>
+                    <div class="shape-btn" onclick="window.app.add('text')"><svg viewBox="0 0 24 24"><path d="M5 4v3h4v13h4V7h4V4H5z" fill="currentColor"/></svg>Text</div>
+                    <div class="shape-btn" onclick="window.app.add('cone')"><svg viewBox="0 0 24 24"><path d="M12 2L5 20h14z" stroke="currentColor" fill="none" stroke-width="2"/></svg>Cone</div>
+                    <div class="shape-btn" onclick="window.app.add('pyramid')"><svg viewBox="0 0 24 24"><path d="M12 2L4 20h16z" stroke="currentColor" fill="none" stroke-width="2"/></svg>Pyramid</div>
+                    <div class="shape-btn" onclick="window.app.add('prism')"><svg viewBox="0 0 24 24"><path d="M12 4L4 20h16z" stroke="currentColor" fill="none" stroke-width="2"/></svg>Prism</div>
+                    <div class="shape-btn" onclick="window.app.add('capsule')"><svg viewBox="0 0 24 24"><rect x="6" y="2" width="12" height="20" rx="6" stroke="currentColor" fill="none" stroke-width="2"/></svg>Capsule</div>
+                    <div class="shape-btn" onclick="window.app.add('torus')"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8" stroke="currentColor" fill="none" stroke-width="2"/><circle cx="12" cy="12" r="3" stroke="currentColor" fill="none" stroke-width="2"/></svg>Ring</div>
+                    <div class="shape-btn" onclick="window.app.add('pipe')"><svg viewBox="0 0 24 24"><path d="M12 2a10 10 0 100 20 10 10 0 000-20zm0 4a6 6 0 110 12 6 6 0 010-12z" fill="currentColor"/></svg>Pipe</div>
+                    <div class="shape-btn" onclick="window.app.add('knot')"><svg viewBox="0 0 24 24"><path d="M12 2c5 0 8 3 8 8 0 5-3 8-8 8-5 0-8-3-8-8 0-5 3-8 8-8z M12 6c-2 0-3 1-3 3s1 3 3 3 3-1 3-3-1-3-3-3z" stroke="currentColor" fill="none" stroke-width="2"/></svg>Knot</div>
+                    <div class="shape-btn" onclick="window.app.add('star')"><svg viewBox="0 0 24 24"><path d="M12 2l2.4 7.2h7.6l-6 4.8 2.4 7.2-6-4.8-6 4.8 2.4-7.2-6-4.8h7.6z" stroke="currentColor" fill="none" stroke-width="2"/></svg>Star</div>
+                    <div class="shape-btn" onclick="window.app.add('dodeca')"><svg viewBox="0 0 24 24"><path d="M12 2l9 5v10l-9 5-9-5V7z" stroke="currentColor" fill="none" stroke-width="2"/></svg>Dodeca</div>
+                    <div class="shape-btn" onclick="window.app.add('icosa')"><svg viewBox="0 0 24 24"><path d="M12 2l5 9 5 4-9 7-9-7 5-4z" stroke="currentColor" fill="none" stroke-width="2"/></svg>Icosa</div>
+                    <div class="shape-btn" onclick="window.app.add('octa')"><svg viewBox="0 0 24 24"><path d="M12 2L2 12l10 10 10-10z" stroke="currentColor" fill="none" stroke-width="2"/></svg>Octa</div>
+                    <div class="shape-btn" onclick="window.app.add('tetra')"><svg viewBox="0 0 24 24"><path d="M12 2l10 18H2z" stroke="currentColor" fill="none" stroke-width="2"/></svg>Tetra</div>
+                </div>
+            </div>
+
+            <!-- Alignment Menu -->
+            <div class="popover" id="align-menu" style="width: 280px; grid-template-columns: 1fr;">
+                <div class="popover-title">VIEW ALIGN (Relative to Camera)</div>
+                <div class="popover-section" style="grid-template-columns: repeat(3, 1fr);">
+                    <div class="shape-btn" onclick="window.app.alignView('left')" title="Align Left"><svg viewBox="0 0 24 24"><path d="M4 4v16M8 8h12M8 16h8" stroke="currentColor" fill="none" stroke-width="2"/></svg>Left</div>
+                    <div class="shape-btn" onclick="window.app.alignView('front')" title="Align Front"><svg viewBox="0 0 24 24"><path d="M4 20h16M8 4v12M16 8v8" stroke="currentColor" fill="none" stroke-width="2"/></svg>Front</div>
+                    <div class="shape-btn" onclick="window.app.alignView('right')" title="Align Right"><svg viewBox="0 0 24 24"><path d="M20 4v16M4 8h12M8 16h8" stroke="currentColor" fill="none" stroke-width="2"/></svg>Right</div>
+                    <div class="shape-btn" onclick="window.app.alignView('back')" title="Align Back"><svg viewBox="0 0 24 24"><path d="M4 4h16M8 8v12M16 8v8" stroke="currentColor" fill="none" stroke-width="2"/></svg>Back</div>
+                </div>
+
+                <div class="popover-title">CENTER ALIGN [Alt + Axis]</div>
+                <div class="popover-section" style="grid-template-columns: repeat(3, 1fr);">
+                    <div class="shape-btn" onclick="window.app.alignObjects('x', 'center')" title="Center X [Alt+X]">Ctr X</div>
+                    <div class="shape-btn" onclick="window.app.alignObjects('y', 'center')" title="Center Y [Alt+Y]">Ctr Y</div>
+                    <div class="shape-btn" onclick="window.app.alignObjects('z', 'center')" title="Center Z [Alt+Z]">Ctr Z</div>
+                </div>
+
+                <div class="popover-title">STACKING</div>
+                <div class="popover-section" style="grid-template-columns: repeat(3, 1fr);">
+                    <div class="shape-btn" onclick="window.app.dropToFloor()" title="Drop to Floor [D]"><svg viewBox="0 0 24 24"><path d="M12 4v12M8 12l4 4 4-4M4 20h16" stroke="currentColor" fill="none" stroke-width="2"/></svg>Floor</div>
+                    <div class="shape-btn" onclick="window.app.stack('down')" title="Drop to Object [Shift+Dn]"><svg viewBox="0 0 24 24"><rect x="6" y="14" width="12" height="6" stroke="currentColor" fill="none" stroke-width="2"/><path d="M12 4v8m-3-3l3 3 3-3" stroke="currentColor" fill="none" stroke-width="2"/></svg>Drop</div>
+                    <div class="shape-btn" onclick="window.app.stack('up')" title="Lift to Object [Shift+Up]"><svg viewBox="0 0 24 24"><rect x="6" y="4" width="12" height="6" stroke="currentColor" fill="none" stroke-width="2"/><path d="M12 20v-8m-3 3l3-3 3 3" stroke="currentColor" fill="none" stroke-width="2"/></svg>Lift</div>
+                </div>
+            </div>
+            
+            <div class="toolbar">
+                <button class="btn" id="btn-add" onclick="window.ui.toggleMenu('shape-menu')" title="Add Shape [A]">
+                    <svg viewBox="0 0 24 24"><path d="M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z"/></svg>Add
+                </button>
+                <div class="divider"></div>
+                <button class="btn" id="tool-translate" onclick="window.app.setTool('translate')" title="Move [T]">Move</button>
+                <button class="btn" id="tool-rotate" onclick="window.app.setTool('rotate')" title="Rotate [R]">Rotate</button>
+                <button class="btn" id="tool-scale" onclick="window.app.setTool('scale')" title="Scale [S]">Scale</button>
+                <div class="divider"></div>
+                <button class="btn" id="tool-workplane" onclick="window.app.toggleWorkplaneTool()" title="Set Workplane [W]">
+                    <svg viewBox="0 0 24 24"><path d="M2 20h20l-4-8H6z" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 2v10M12 12l4 4" stroke="currentColor" stroke-width="2"/></svg>W-Pln
+                </button>
+                <button class="btn" id="btn-align" onclick="window.ui.toggleMenu('align-menu')" title="Alignment [L]">
+                    <svg viewBox="0 0 24 24"><path d="M4 20h16M8 16h8v-6h-8v6zM12 4v6" stroke="currentColor" fill="none" stroke-width="2"/></svg>Align
+                </button>
+                <button class="btn" id="tool-measure" onclick="window.app.toggleMeasure()" title="Measure Distance [M]">
+                    <svg viewBox="0 0 24 24"><path d="M2 12h20M2 10v4M22 10v4M6 10v4M10 10v4M14 10v4M18 10v4" stroke="currentColor" fill="none" stroke-width="2"/></svg>Meas
+                </button>
+                <div class="divider"></div>
+                <button class="btn" onclick="window.app.group()" title="Group [Ctrl+G]">Grp</button>
+                <button class="btn" onclick="window.app.ungroup()" title="Ungroup [Ctrl+Shift+G]">UnG</button>
+                <div class="divider"></div>
+                <button class="btn" onclick="window.app.undo()" title="Undo [Ctrl+Z]">Undo</button>
+                <button class="btn" onclick="window.app.redo()" title="Redo [Ctrl+Y]">Redo</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Shortcuts Modal -->
+    <div class="modal-overlay" id="shortcuts-modal" onclick="if(event.target===this) window.ui.toggleShortcuts()">
+        <div class="modal" style="max-width: 500px; max-height: 85vh; overflow-y: auto;">
+            <h2 style="margin-top:0; border-bottom:2px solid var(--c-fg); padding-bottom:12px; font-family:var(--f-mono); font-size: 16px;">Keyboard Shortcuts</h2>
+            
+            <div style="display: grid; grid-template-columns: auto 1fr; gap: 6px 16px; font-size: 12px;">
+                <div style="font-family:var(--f-mono); font-weight:bold; color:var(--c-accent); font-size:10px; letter-spacing:1px; grid-column: 1/-1; margin-top:8px;">TOOLS</div>
+                <kbd>T</kbd><span>Move</span>
+                <kbd>R</kbd><span>Rotate</span>
+                <kbd>S</kbd><span>Scale</span>
+                <kbd>W</kbd><span>Workplane</span>
+                <kbd>M</kbd><span>Measure</span>
+                
+                <div style="font-family:var(--f-mono); font-weight:bold; color:var(--c-accent); font-size:10px; letter-spacing:1px; grid-column: 1/-1; margin-top:8px;">OBJECTS</div>
+                <kbd>A</kbd><span>Add Shape</span>
+                <kbd>L</kbd><span>Align</span>
+                <kbd>H</kbd><span>Toggle Hole</span>
+                <kbd>D</kbd><span>Drop to Floor</span>
+                <kbd>Ctrl+D</kbd><span>Duplicate</span>
+                <kbd>Del</kbd><span>Delete</span>
+                
+                <div style="font-family:var(--f-mono); font-weight:bold; color:var(--c-accent); font-size:10px; letter-spacing:1px; grid-column: 1/-1; margin-top:8px;">GROUPING</div>
+                <kbd>Ctrl+G</kbd><span>Group</span>
+                <kbd>Ctrl+Shift+G</kbd><span>Ungroup</span>
+                
+                <div style="font-family:var(--f-mono); font-weight:bold; color:var(--c-accent); font-size:10px; letter-spacing:1px; grid-column: 1/-1; margin-top:8px;">ALIGN</div>
+                <kbd>Alt+X</kbd><span>Center X</span>
+                <kbd>Alt+Y</kbd><span>Center Y</span>
+                <kbd>Alt+Z</kbd><span>Center Z</span>
+                <kbd>Shift+↑</kbd><span>Lift</span>
+                <kbd>Shift+↓</kbd><span>Drop</span>
+                
+                <div style="font-family:var(--f-mono); font-weight:bold; color:var(--c-accent); font-size:10px; letter-spacing:1px; grid-column: 1/-1; margin-top:8px;">NUDGE</div>
+                <kbd>←→↑↓</kbd><span>Move by Grid Snap</span>
+                
+                <div style="font-family:var(--f-mono); font-weight:bold; color:var(--c-accent); font-size:10px; letter-spacing:1px; grid-column: 1/-1; margin-top:8px;">HISTORY</div>
+                <kbd>Ctrl+Z</kbd><span>Undo</span>
+                <kbd>Ctrl+Y</kbd><span>Redo</span>
+                
+                <div style="font-family:var(--f-mono); font-weight:bold; color:var(--c-accent); font-size:10px; letter-spacing:1px; grid-column: 1/-1; margin-top:8px;">OTHER</div>
+                <kbd>Esc</kbd><span>Deselect</span>
+                <kbd>/</kbd><span>This Help</span>
+            </div>
+            
+            <button class="btn" onclick="window.ui.toggleShortcuts()" style="width:100%; border:1px solid var(--c-fg); height:36px; margin-top:16px;">Close</button>
+        </div>
+    </div>
+
+    <!-- Settings Modal -->
+    <div class="modal-overlay" id="settings-modal" onclick="if(event.target===this) window.ui.toggleSettings()">
+        <div class="modal">
+            <h2 style="margin-top:0; border-bottom:2px solid var(--c-fg); padding-bottom:12px; font-family:var(--f-mono);">Settings</h2>
+            <div class="modal-row"><span>Mode</span><button class="btn" onclick="window.ui.toggleThemeMode()" style="border:1px solid var(--c-fg); height:28px; width:80px;" id="mode-btn">Light</button></div>
+            <div class="modal-row"><span>Separate Dark Palette</span><input type="checkbox" checked id="separate-palette-toggle" onchange="window.ui.toggleSeparatePalette()"></div>
+            <hr style="border:0; border-top:1px solid var(--c-accent); margin:16px 0;">
+            <div class="modal-row"><span>Primary (BG)</span><div class="theme-picker"><input type="color" id="tp-primary" oninput="window.ui.updatePalette('bg', this.value)"></div></div>
+            <div class="modal-row"><span>Secondary (Text/Axis)</span><div class="theme-picker"><input type="color" id="tp-secondary" oninput="window.ui.updatePalette('fg', this.value)"></div></div>
+            <div class="modal-row"><span>Accent (Grid)</span><div class="theme-picker"><input type="color" id="tp-accent" oninput="window.ui.updatePalette('acc', this.value)"></div></div>
+            <hr style="border:0; border-top:1px solid var(--c-accent); margin:16px 0;">
+            <div class="modal-row"><span>Grid Width (X)</span><input type="number" class="theme-select" style="width:60px; text-align:right;" value="200" onchange="window.app.setGridSize('x', this.value)"></div>
+            <div class="modal-row"><span>Grid Length (Z)</span><input type="number" class="theme-select" style="width:60px; text-align:right;" value="200" onchange="window.app.setGridSize('z', this.value)"></div>
+            <div class="modal-row"><span>Grid Snap</span><input type="number" id="grid-snap-input" class="theme-select" style="width:80px; text-align:right;" value="1.0" min="0" step="0.1" onchange="window.app.setSnap(this.value, 'trans')"></div>
+            <div class="modal-row"><span>Angle Snap (°)</span><input type="number" id="angle-snap-input" class="theme-select" style="width:80px; text-align:right;" value="15" min="0" step="1" onchange="window.app.setSnap(this.value, 'rot')"></div>
+            <div class="modal-row"><span>Haptics</span><input type="checkbox" checked id="haptics-toggle" onchange="window.ui.toggleHaptics()"></div>
+            <hr style="border:0; border-top:1px solid var(--c-accent); margin:24px 0;">
+            <button class="btn btn-danger" onclick="window.io.clearWorkspace()" style="width:100%; height:40px; margin-bottom:12px;">Clear Workspace</button>
+            <a href="https://ko-fi.com/libreloom" target="_blank" style="display:block; text-align:center; background:var(--c-fg); color:var(--c-bg); padding:12px; border-radius:999px; text-decoration:none; font-family:var(--f-mono); margin-bottom:12px;">Donate on Ko-fi</a>
+            <button class="btn" onclick="window.ui.toggleSettings()" style="width:100%; border:1px solid var(--c-fg); height:40px;">Close</button>
+        </div>
+    </div>
+
+<script type="module">
+document.getElementById('status').innerText = "Loading Modules...";
+
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { TransformControls } from 'three/addons/controls/TransformControls.js';
+import { STLExporter } from 'three/addons/exporters/STLExporter.js';
+import { STLLoader } from 'three/addons/loaders/STLLoader.js';
+import { OBJLoader } from 'three/addons/loaders/OBJLoader.js';
+import { FontLoader } from 'three/addons/loaders/FontLoader.js';
+import { TextGeometry } from 'three/addons/geometries/TextGeometry.js';
+import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
+import { Brush, Evaluator, SUBTRACTION, ADDITION } from 'three-bvh-csg';
+
+clearTimeout(window.loadWatchdog);
+document.getElementById('status').innerText = "Starting Engine...";
+
+// Helper to get CSS Variable value directly
+const getCSSVal = (v) => getComputedStyle(document.body).getPropertyValue(v).trim();
+
+// Helper to get hex color as integer for Three.js
+const getThemeColor = (v) => new THREE.Color(getCSSVal(v));
+
+const SHAPE_DEFS = {
+    box: { }, // No params - use scale tool for dimensions
+    cylinder: { segments: 32 },
+    cone: { segments: 32 },
+    sphere: { widthSegments: 32, heightSegments: 16 },
+    torus: { tube: 2, radialSegments: 16, tubularSegments: 32 }, // tube is ratio, not scale
+    pipe: { innerRadius: 4, segments: 32 }, // innerRadius as ratio to outer (which is scale)
+    pyramid: { }, // No params - use scale tool
+    prism: { }, // No params - use scale tool
+    star: { innerRadius: 4, points: 5 }, // innerRadius as ratio, points is shape-defining
+    rbox: { segments: 4, radius: 2 }, // radius is corner rounding, not scale
+    capsule: { capSegs: 10, radSegs: 20 },
+    knot: { tube: 2, tubeSegs: 64, radSegs: 8, p: 2, q: 3 }, // tube is ratio
+    dodeca: { detail: 0 },
+    icosa: { detail: 0 },
+    octa: { detail: 0 },
+    tetra: { detail: 0 },
+    text: { text: "POLY", height: 2 }
+};
+
+const SHAPE_LABELS = {
+    segments: "Segments",
+    widthSegments: "W Segs", 
+    heightSegments: "H Segs",
+    radialSegments: "Rad Segs", 
+    tubularSegments: "Tube Segs",
+    innerRadius: "Inner Rad",
+    capSegs: "Cap Segs", 
+    radSegs: "Rad Segs", 
+    tubeSegs: "Tube Segs", 
+    tube: "Tube Thk",
+    radius: "Rounding", // For rounded box corners
+    p: "P (Wind)", 
+    q: "Q (Loop)",
+    points: "Points",
+    detail: "Detail",
+    text: "Content",
+    height: "Depth" // For text extrusion
+};
+
+class GeoFactory {
+    static create(type, p) {
+        let geo;
+        const SIZE = 10; // Standard unit size - use scale tool to resize
+        
+        switch(type) {
+            case 'box': 
+                geo = new THREE.BoxGeometry(SIZE, SIZE, SIZE); 
+                break;
+            case 'cylinder': 
+                geo = new THREE.CylinderGeometry(SIZE/2, SIZE/2, SIZE, p.segments || 32); 
+                break;
+            case 'cone': 
+                geo = new THREE.ConeGeometry(SIZE/2, SIZE, p.segments || 32); 
+                break;
+            case 'sphere': 
+                geo = new THREE.SphereGeometry(SIZE/2, p.widthSegments || 32, p.heightSegments || 16); 
+                break;
+            case 'torus': 
+                const torusRadius = SIZE * 0.4;
+                const tubeRadius = p.tube || 2;
+                geo = new THREE.TorusGeometry(torusRadius, tubeRadius, p.radialSegments || 16, p.tubularSegments || 32); 
+                break;
+            case 'pipe': 
+                const shape = new THREE.Shape();
+                const outerR = SIZE/2;
+                const innerR = p.innerRadius || 4;
+                shape.absarc(0, 0, outerR, 0, Math.PI*2, false);
+                const hole = new THREE.Path();
+                hole.absarc(0, 0, innerR, 0, Math.PI*2, true);
+                shape.holes.push(hole);
+                geo = new THREE.ExtrudeGeometry(shape, { depth: SIZE, bevelEnabled: false, curveSegments: p.segments || 32 });
+                geo.center();
+                break;
+            case 'pyramid': 
+                geo = new THREE.ConeGeometry(SIZE/2, SIZE, 4, 1); 
+                break;
+            case 'prism': 
+                geo = new THREE.CylinderGeometry(SIZE/2, SIZE/2, SIZE, 3, 1); 
+                break; 
+            case 'star':
+                const pts = [];
+                const numPoints = p.points || 5;
+                const starOuterR = SIZE/2;
+                const starInnerR = p.innerRadius || 4;
+                const step = Math.PI / numPoints;
+                for(let i=0; i < 2*numPoints; i++) {
+                    const r = (i%2===0) ? starOuterR : starInnerR;
+                    const a = i * step;
+                    pts.push(new THREE.Vector2(Math.cos(a)*r, Math.sin(a)*r));
+                }
+                const starShape = new THREE.Shape(pts);
+                geo = new THREE.ExtrudeGeometry(starShape, { depth: 2, bevelEnabled:false });
+                geo.center();
+                break;
+            case 'rbox': 
+                geo = new RoundedBoxGeometry(SIZE, SIZE, SIZE, p.segments || 4, p.radius || 2); 
+                break;
+            case 'capsule': 
+                geo = new THREE.CapsuleGeometry(SIZE/3, SIZE/2, p.capSegs || 10, p.radSegs || 20); 
+                break;
+            case 'knot': 
+                const knotRadius = SIZE * 0.4;
+                const knotTube = p.tube || 2;
+                geo = new THREE.TorusKnotGeometry(knotRadius, knotTube, p.tubeSegs || 64, p.radSegs || 8, p.p || 2, p.q || 3); 
+                break;
+            case 'dodeca': 
+                geo = new THREE.DodecahedronGeometry(SIZE/2, p.detail || 0); 
+                break;
+            case 'icosa': 
+                geo = new THREE.IcosahedronGeometry(SIZE/2, p.detail || 0); 
+                break;
+            case 'octa': 
+                geo = new THREE.OctahedronGeometry(SIZE/2, p.detail || 0); 
+                break;
+            case 'tetra': 
+                geo = new THREE.TetrahedronGeometry(SIZE/2, p.detail || 0); 
+                break;
+            case 'text':
+                if(window.app && window.app.font) {
+                    const textStr = String(p.text || "POLY");
+                    const textHeight = p.height || 2;
+                    geo = new TextGeometry(textStr, { 
+                        font: window.app.font, 
+                        size: SIZE * 0.8, 
+                        height: textHeight, 
+                        curveSegments: 4 
+                    });
+                    geo.center();
+                } else {
+                    geo = new THREE.BoxGeometry(SIZE, SIZE, SIZE/2); 
+                }
+                break;
+        }
+        return geo;
+    }
+}
+
+class App {
+    constructor() {
+        this.objects = [];
+        this.selection = [];
+        this.geomCache = {};
+        this.history = [];
+        this.historyIdx = -1;
+        this.snapTrans = 1.0;
+        this.snapRot = 15;
+        this.gridSizeX = 200;
+        this.gridSizeZ = 200;
+        
+        // Workplane
+        this.workplane = { matrix: new THREE.Matrix4(), inverse: new THREE.Matrix4(), isActive: false };
+        this.isPlacingWorkplane = false;
+
+        this.selectionBox = new THREE.Group();
+        this.evaluator = new Evaluator();
+        this.raycaster = new THREE.Raycaster();
+        this.mouse = new THREE.Vector2();
+        this.geoLoader = new THREE.BufferGeometryLoader();
+        
+        // COMPLETELY REWRITTEN MEASURE TOOL STATE
+        this.measureActive = false;
+        this.measureStartPoint = null;
+        this.measureCurrentPoint = null;
+        this.measureIsLocked = false; // When true, both points are set
+        this.measureGroup = new THREE.Group();
+        
+        // Font
+        this.font = null;
+        new FontLoader().load('https://esm.sh/three@0.160.0/examples/fonts/helvetiker_regular.typeface.json', (f) => {
+            this.font = f;
+            console.log("Font Loaded");
+        });
+
+        this.init3D();
+        this.initEvents();
+        document.getElementById('loader').style.display = 'none';
+    }
+
+    start() {
+        const saved = localStorage.getItem('polylibre_autosave');
+        if (saved) {
+            try {
+                this.loadSceneData(JSON.parse(saved));
+                if(window.ui) window.ui.toast("Session Restored");
+            } catch(e) { console.error("Restore failed", e); this.add('box'); }
+        } else {
+            this.add('box');
+        }
+        
+        // Save initial state with selection
+        const state = this.objects.map(o => this.serializeObj(o));
+        const selectionUUIDs = this.selection.map(o => o.userData.uuid);
+        const stateData = { objects: state, selection: selectionUUIDs };
+        this.history.push(JSON.stringify(stateData));
+        this.historyIdx = 0;
+    }
+
+    init3D() {
+        this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+        this.renderer.setSize(window.innerWidth, window.innerHeight);
+        this.renderer.setPixelRatio(window.devicePixelRatio);
+        this.renderer.shadowMap.enabled = true;
+        document.getElementById('viewport').appendChild(this.renderer.domElement);
+
+        this.scene = new THREE.Scene();
+        this.scene.background = new THREE.Color();
+        this.scene.add(this.selectionBox);
+        this.scene.add(this.measureGroup);
+
+        this.camera = new THREE.PerspectiveCamera(45, window.innerWidth/window.innerHeight, 0.1, 1000);
+        this.camera.position.set(30, 40, 30);
+        this.scene.add(new THREE.AmbientLight(0xffffff, 0.6));
+        const dir = new THREE.DirectionalLight(0xffffff, 0.8);
+        dir.position.set(10, 20, 10);
+        dir.castShadow = true;
+        this.scene.add(dir);
+
+        this.orbit = new OrbitControls(this.camera, this.renderer.domElement);
+        this.orbit.enableDamping = true;
+
+        this.trans = new TransformControls(this.camera, this.renderer.domElement);
+        this.trans.setRotationSnap(THREE.MathUtils.degToRad(this.snapRot));
+        this.trans.setScaleSnap(0.1);
+        
+        // Disable built-in translation snap - we'll do custom absolute snapping
+        this.trans.setTranslationSnap(null);
+        
+        // Track drag state for absolute snapping
+        this.isDragging = false;
+        this.dragStartPositions = new Map();
+        
+        this.trans.addEventListener('mouseDown', () => {
+            this.isDragging = true;
+            // Store initial positions when drag starts
+            this.dragStartPositions.clear();
+            this.selection.forEach(obj => {
+                this.dragStartPositions.set(obj.uuid, obj.position.clone());
+            });
+        });
+        
+        this.trans.addEventListener('mouseUp', () => {
+            this.isDragging = false;
+            this.dragStartPositions.clear();
+        });
+        
+        this.trans.addEventListener('objectChange', () => {
+            // Apply absolute grid snapping in real-time during translation
+            if(this.trans.mode === 'translate' && this.snapTrans > 0 && this.isDragging && this.selection.length > 0) {
+                this.selection.forEach(obj => {
+                    // Snap each axis to absolute grid positions
+                    obj.position.x = Math.round(obj.position.x / this.snapTrans) * this.snapTrans;
+                    obj.position.y = Math.round(obj.position.y / this.snapTrans) * this.snapTrans;
+                    obj.position.z = Math.round(obj.position.z / this.snapTrans) * this.snapTrans;
+                });
+            }
+            
+            if(this.selection.length === 1 && window.ui) window.ui.updatePanelValues(this.selection[0]);
+        });
+
+        this.trans.addEventListener('dragging-changed', (e) => {
+            this.orbit.enabled = !e.value;
+            if(!e.value) this.saveState();
+        });
+        this.scene.add(this.trans);
+        
+        // Apply default snap settings on startup
+        this.setSnap(this.snapTrans, 'trans');
+        this.setSnap(this.snapRot, 'rot');
+        
+        this.regenerateGrid();
+        this.animate();
+    }
+    
+    // Called when theme changes - DERIVES workplane color from highlight
+    updateThemeColors() {
+        if(!this.scene) return;
+        this.scene.background.set(getThemeColor('--c-bg'));
+        this.regenerateGrid();
+        
+        // Update selection highlight - derive from object color
+        if(this.selection.length > 0) {
+            const objColor = new THREE.Color(this.selection[0].userData.originalColor);
+            const hsl = { h: 0, s: 0, l: 0 };
+            objColor.getHSL(hsl);
+            
+            // Brighten and saturate for highlight
+            hsl.s = Math.min(1.0, hsl.s * 1.5 + 0.2);
+            hsl.l = Math.min(0.8, hsl.l * 1.3 + 0.2);
+            
+            const highlightColor = new THREE.Color().setHSL(hsl.h, hsl.s, hsl.l);
+            
+            this.selection.forEach(o => { 
+                if(o.material.emissive) {
+                    o.material.emissive.copy(highlightColor);
+                    o.material.emissiveIntensity = 0.4;
+                }
+            });
+        }
+        
+        // Update non-selected objects
+        const fgColor = getThemeColor('--c-fg');
+        this.objects.forEach(o => {
+            if(!this.selection.includes(o) && o.material.emissive) {
+                o.material.emissive.copy(fgColor);
+                o.material.emissiveIntensity = 0;
+            }
+        });
+        
+        // Update measure visual if active
+        if(this.measureActive) this.updateMeasureVisuals();
+    }
+    
+    regenerateGrid() {
+        if(this.gridGroup) this.scene.remove(this.gridGroup);
+        this.gridGroup = new THREE.Group();
+        this.scene.add(this.gridGroup);
+
+        // Workplane Transform
+        if(this.workplane.isActive) {
+            const pos = new THREE.Vector3();
+            const quat = new THREE.Quaternion();
+            const scl = new THREE.Vector3();
+            this.workplane.matrix.decompose(pos, quat, scl);
+            this.gridGroup.position.copy(pos);
+            this.gridGroup.quaternion.copy(quat);
+        } else {
+            this.gridGroup.position.set(0,0,0);
+            this.gridGroup.rotation.set(0,0,0);
+        }
+
+        const w = this.gridSizeX;
+        const h = this.gridSizeZ;
+        const step = (this.snapTrans && this.snapTrans > 0) ? this.snapTrans : 1.0;
+
+        // ALGORITHMICALLY DERIVE Colors - NO HARDCODED VALUES
+        const colCenter = this.workplane.isActive ? getThemeColor('--c-workplane') : getThemeColor('--c-fg');
+        const colLine = this.workplane.isActive ? getThemeColor('--c-workplane') : getThemeColor('--c-accent');
+
+        // Axis
+        const axisMat = new THREE.LineBasicMaterial({ color: colCenter, transparent: false, opacity: 1.0 });
+        const axisGeo = new THREE.BufferGeometry();
+        const axisVerts = [-w/2, 0, 0, w/2, 0, 0, 0, 0, -h/2, 0, 0, h/2]; 
+        axisGeo.setAttribute('position', new THREE.Float32BufferAttribute(axisVerts, 3));
+        this.gridGroup.add(new THREE.LineSegments(axisGeo, axisMat));
+
+        // Grid
+        const gridMat = new THREE.LineBasicMaterial({ color: colLine, transparent: true, opacity: this.workplane.isActive ? 0.6 : 0.25 });
+        const gridGeo = new THREE.BufferGeometry();
+        const gridVerts = [];
+        for (let x = 0; x <= w/2; x += step) {
+            if(Math.abs(x) > 0.001) { gridVerts.push(x, 0, -h/2, x, 0, h/2, -x, 0, -h/2, -x, 0, h/2); }
+        }
+        for (let z = 0; z <= h/2; z += step) {
+            if(Math.abs(z) > 0.001) { gridVerts.push(-w/2, 0, z, w/2, 0, z, -w/2, 0, -z, w/2, 0, -z); }
+        }
+        gridGeo.setAttribute('position', new THREE.Float32BufferAttribute(gridVerts, 3));
+        this.gridGroup.add(new THREE.LineSegments(gridGeo, gridMat));
+        
+        // Raycast Plane (Invisible, for clicking 'floor')
+        const planeGeo = new THREE.PlaneGeometry(w, h);
+        planeGeo.rotateX(-Math.PI / 2);
+        const planeMat = new THREE.MeshBasicMaterial({ visible: false });
+        this.gridPlane = new THREE.Mesh(planeGeo, planeMat);
+        this.gridGroup.add(this.gridPlane);
+    }
+    
+    setGridSize(axis, val) {
+        const v = parseInt(val) || 100;
+        if(axis === 'x') this.gridSizeX = v;
+        if(axis === 'z') this.gridSizeZ = v;
+        this.regenerateGrid();
+    }
+
+    updateGeometry(obj, newParams) {
+        if (!obj.userData.type || !SHAPE_DEFS[obj.userData.type]) return;
+        Object.assign(obj.userData.params, newParams);
+        const newGeo = GeoFactory.create(obj.userData.type, obj.userData.params);
+        obj.geometry.dispose();
+        obj.geometry = newGeo;
+        if (obj.parent === this.selectionBox) { this.setSelection([obj]); }
+    }
+
+    updateTransform(type, axis, val) {
+        if (this.selection.length !== 1) return;
+        const obj = this.selection[0];
+        val = parseFloat(val);
+        if (type === 'pos') obj.position[axis] = val;
+        if (type === 'rot') obj.rotation[axis] = THREE.MathUtils.degToRad(val);
+        if (type === 'scl') obj.scale[axis] = val;
+        obj.updateMatrixWorld();
+        this.saveState();
+    }
+
+    initEvents() {
+        window.addEventListener('resize', () => {
+            this.camera.aspect = window.innerWidth/window.innerHeight;
+            this.camera.updateProjectionMatrix();
+            this.renderer.setSize(window.innerWidth, window.innerHeight);
+        });
+        
+        const cvs = this.renderer.domElement;
+        let isDrag = false;
+        
+        cvs.addEventListener('pointerdown', () => isDrag = false);
+        
+        cvs.addEventListener('pointermove', (e) => { 
+            isDrag = true; 
+            this.updateMousePosition(e);
+            
+            // REWRITTEN MEASURE: Track cursor when start point is set but not locked
+            if(this.measureActive && this.measureStartPoint && !this.measureIsLocked) {
+                this.handleMeasureMove();
+            }
+        });
+        
+        cvs.addEventListener('pointerup', (e) => { 
+            if(!isDrag) this.onClick(e); 
+        });
+        
+        window.addEventListener('pointerdown', (e) => {
+            if(!e.target.closest('.popover') && !e.target.closest('.btn') && !e.target.closest('.prop-panel') && !e.target.closest('.modal')) {
+                if(window.ui) window.ui.closeAllMenus();
+            }
+        });
+
+        window.addEventListener('keydown', (e) => {
+            if(e.target.tagName === 'INPUT') return;
+            
+            if(e.key === '/') { e.preventDefault(); window.ui.toggleShortcuts(); return; }
+            
+            if(e.key.toLowerCase() === 't') this.setTool('translate');
+            if(e.key.toLowerCase() === 'r') this.setTool('rotate');
+            if(e.key.toLowerCase() === 's') this.setTool('scale');
+            if(e.key.toLowerCase() === 'm') this.toggleMeasure();
+            if(e.key.toLowerCase() === 'w') { this.toggleWorkplaneTool(); }
+
+            if(e.key === 'Delete' || e.key === 'Backspace') this.delete();
+            if(e.key === 'Escape') { 
+                this.setSelection([]); 
+                if(this.measureActive) this.toggleMeasure(); 
+                if(this.isPlacingWorkplane) this.toggleWorkplaneTool();
+            }
+            if(e.key.toLowerCase() === 'h') this.toggleHole();
+            if((e.ctrlKey||e.metaKey) && e.key === 'z') this.undo();
+            if((e.ctrlKey||e.metaKey) && e.key === 'y') this.redo();
+            if((e.ctrlKey||e.metaKey) && e.key.toLowerCase() === 'd') { e.preventDefault(); this.duplicate(); }
+            if((e.ctrlKey||e.metaKey) && e.key === 'g') { e.preventDefault(); e.shiftKey ? this.ungroup() : this.group(); }
+            
+            if(e.key.toLowerCase() === 'a') { e.preventDefault(); window.ui.toggleMenu('shape-menu'); }
+            if(e.key.toLowerCase() === 'l') { e.preventDefault(); window.ui.toggleMenu('align-menu'); }
+            
+            if(e.key.toLowerCase() === 'd' && !(e.ctrlKey||e.metaKey)) { e.preventDefault(); this.dropToFloor(); }
+            if(e.key === 'ArrowUp' && e.shiftKey) { e.preventDefault(); this.stack('up'); }
+            if(e.key === 'ArrowDown' && e.shiftKey) { e.preventDefault(); this.stack('down'); }
+            
+            if(e.key === 'ArrowLeft' && !e.shiftKey) { e.preventDefault(); this.nudge('left'); }
+            if(e.key === 'ArrowRight' && !e.shiftKey) { e.preventDefault(); this.nudge('right'); }
+            if(e.key === 'ArrowUp' && !e.shiftKey) { e.preventDefault(); this.nudge('forward'); }
+            if(e.key === 'ArrowDown' && !e.shiftKey) { e.preventDefault(); this.nudge('back'); }
+
+            if(e.altKey && e.key.toLowerCase() === 'x') this.alignObjects('x', 'center');
+            if(e.altKey && e.key.toLowerCase() === 'y') this.alignObjects('y', 'center');
+            if(e.altKey && e.key.toLowerCase() === 'z') this.alignObjects('z', 'center');
+        });
+    }
+
+    updateMousePosition(e) {
+        const rect = this.renderer.domElement.getBoundingClientRect();
+        this.mouse.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+        this.mouse.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+    }
+
+    setSnap(val, type) {
+        if(type === 'trans') { 
+            this.snapTrans = parseFloat(val);
+            // Enable absolute grid snapping in TransformControls
+            if(this.snapTrans > 0) {
+                this.trans.setTranslationSnap(this.snapTrans);
+            } else {
+                this.trans.setTranslationSnap(null);
+            }
+            this.regenerateGrid(); 
+        } 
+        else { 
+            this.snapRot = parseFloat(val); 
+            this.trans.setRotationSnap(this.snapRot > 0 ? THREE.MathUtils.degToRad(this.snapRot) : null); 
+        }
+    }
+
+    /* WORKPLANE SYSTEM */
+    toggleWorkplaneTool() {
+        this.isPlacingWorkplane = !this.isPlacingWorkplane;
+        const btn = document.getElementById('tool-workplane');
+        if(this.isPlacingWorkplane) {
+            btn.classList.add('active-tool');
+            document.body.style.cursor = 'crosshair';
+            window.ui.toast("Select Surface");
+            if(this.measureActive) this.toggleMeasure();
+            this.setSelection([]);
+            this.trans.detach();
+        } else {
+            btn.classList.remove('active-tool');
+            document.body.style.cursor = 'default';
+        }
+    }
+
+    setWorkplane(point, normal) {
+        if (!point || !normal) {
+            this.workplane.matrix.identity();
+            this.workplane.inverse.identity();
+            this.workplane.isActive = false;
+            window.ui.toast("Workplane Reset");
+        } else {
+            // Robust Axis Alignment (Y = Normal)
+            const yAxis = normal.clone().normalize();
+            let xAxis = new THREE.Vector3(0, 1, 0).cross(yAxis);
+            if (xAxis.lengthSq() < 0.001) xAxis = new THREE.Vector3(0, 0, 1).cross(yAxis);
+            xAxis.normalize();
+            const zAxis = new THREE.Vector3().crossVectors(xAxis, yAxis).normalize();
+
+            const m = new THREE.Matrix4().makeBasis(xAxis, yAxis, zAxis);
+            m.setPosition(point);
+            
+            this.workplane.matrix.copy(m);
+            this.workplane.inverse.copy(m).invert();
+            this.workplane.isActive = true;
+            window.ui.toast("Workplane Set");
+        }
+        
+        this.isPlacingWorkplane = false;
+        document.getElementById('tool-workplane').classList.remove('active-tool');
+        document.body.style.cursor = 'default';
+        this.regenerateGrid();
+    }
+
+    /* ============================================
+       COMPLETELY REWRITTEN MEASUREMENT TOOL
+       ============================================ */
+    
+    toggleMeasure() {
+        this.measureActive = !this.measureActive;
+        const btn = document.getElementById('tool-measure');
+        
+        if(this.measureActive) {
+            // ACTIVATE MEASURE MODE
+            btn.classList.add('active-measure');
+            document.body.style.cursor = 'crosshair';
+            
+            // Reset state
+            this.measureStartPoint = null;
+            this.measureCurrentPoint = null;
+            this.measureIsLocked = false;
+            
+            // Disable other tools
+            if(this.isPlacingWorkplane) this.toggleWorkplaneTool();
+            this.setSelection([]);
+            this.trans.detach();
+            
+            window.ui.toast("Click Start Point");
+        } else {
+            // DEACTIVATE MEASURE MODE
+            btn.classList.remove('active-measure');
+            document.body.style.cursor = 'default';
+            
+            // Clear visuals
+            this.measureGroup.clear();
+            document.getElementById('measure-label').style.display = 'none';
+            
+            // Reset state
+            this.measureStartPoint = null;
+            this.measureCurrentPoint = null;
+            this.measureIsLocked = false;
+        }
+    }
+    
+    handleMeasureMove() {
+        // Update current point based on mouse raycast
+        this.raycaster.setFromCamera(this.mouse, this.camera);
+        const targets = [...this.objects];
+        if(this.gridPlane) targets.push(this.gridPlane);
+        
+        const hits = this.raycaster.intersectObjects(targets, false);
+        if(hits.length > 0) {
+            this.measureCurrentPoint = hits[0].point.clone();
+            this.updateMeasureVisuals();
+        }
+    }
+    
+    updateMeasureVisuals() {
+        // Clear previous visuals
+        this.measureGroup.clear();
+        
+        if(!this.measureStartPoint || !this.measureCurrentPoint) return;
+        
+        // Get color from CSS variable - DERIVED, not hardcoded
+        const measureColor = getThemeColor('--c-highlight');
+        
+        const p1 = this.measureStartPoint;
+        const p2 = this.measureCurrentPoint;
+        
+        // Draw line
+        const lineGeo = new THREE.BufferGeometry().setFromPoints([p1, p2]);
+        const lineMat = new THREE.LineBasicMaterial({ 
+            color: measureColor, 
+            linewidth: 3,
+            depthTest: false
+        });
+        const line = new THREE.Line(lineGeo, lineMat);
+        line.renderOrder = 999;
+        this.measureGroup.add(line);
+        
+        // Draw spheres at endpoints
+        const sphereGeo = new THREE.SphereGeometry(0.4, 16, 16);
+        const sphereMat = new THREE.MeshBasicMaterial({ 
+            color: measureColor,
+            depthTest: false
+        });
+        
+        const sphere1 = new THREE.Mesh(sphereGeo, sphereMat);
+        sphere1.position.copy(p1);
+        sphere1.renderOrder = 1000;
+        this.measureGroup.add(sphere1);
+        
+        const sphere2 = new THREE.Mesh(sphereGeo, sphereMat.clone());
+        sphere2.position.copy(p2);
+        sphere2.renderOrder = 1000;
+        this.measureGroup.add(sphere2);
+        
+        // Calculate and display distance
+        const distance = p1.distanceTo(p2);
+        const label = document.getElementById('measure-label');
+        label.innerText = distance.toFixed(2);
+        label.style.display = 'block';
+        
+        // Position label at midpoint
+        this.updateMeasureLabelPosition(p1, p2);
+    }
+    
+    updateMeasureLabelPosition(p1, p2) {
+        const mid = new THREE.Vector3().lerpVectors(p1, p2, 0.5);
+        mid.project(this.camera);
+        
+        const x = (mid.x * 0.5 + 0.5) * window.innerWidth;
+        const y = (-(mid.y * 0.5) + 0.5) * window.innerHeight;
+        
+        const label = document.getElementById('measure-label');
+        label.style.left = x + 'px';
+        label.style.top = (y - 40) + 'px';
+    }
+
+    add(type, opts = {}) {
+        let geo;
+        let params = opts.params || (SHAPE_DEFS[type] ? {...SHAPE_DEFS[type]} : {});
+        
+        if (type === 'text' && !this.font) return window.ui.toast("Font Loading...");
+
+        if (type === 'import') geo = opts.geometry;
+        else geo = GeoFactory.create(type, params);
+        
+        if(!geo) return;
+
+        // Default color is secondary (fg) color from theme, not black
+        const color = opts.color !== undefined ? opts.color : getThemeColor('--c-fg').getHex();
+        const mat = new THREE.MeshStandardMaterial({ color: color, polygonOffset: true, polygonOffsetFactor: 1, roughness: 0.5, metalness: 0.1 });
+        const mesh = new Brush(geo, mat);
+        mesh.castShadow = true; mesh.receiveShadow = true;
+
+        if(opts.matrix) {
+            mesh.matrix.fromArray(opts.matrix);
+            mesh.matrix.decompose(mesh.position, mesh.quaternion, mesh.scale);
+        } else {
+            // New Object Creation - position at half height (standard size is 10)
+            const SIZE = 10;
+            mesh.position.y = SIZE / 2;
+            
+            // Apply Workplane
+            if(this.workplane.isActive) {
+                mesh.updateMatrix();
+                mesh.applyMatrix4(this.workplane.matrix);
+            }
+        }
+
+        mesh.userData = {
+            type: type, 
+            params: params, 
+            originalColor: color,
+            isHole: opts.isHole || false,
+            uuid: opts.uuid || THREE.MathUtils.generateUUID()
+        };
+
+        if(type === 'import') this.geomCache[mesh.userData.uuid] = geo;
+
+        this.scene.add(mesh);
+        this.objects.push(mesh);
+        if(window.ui) window.ui.closeAllMenus();
+        if(!opts.skipSelect) { this.setSelection([mesh]); this.saveState(); }
+        if(mesh.userData.isHole) this.updateVisuals(mesh);
+        return mesh;
+    }
+
+    setSelection(arr) {
+        [...this.selectionBox.children].forEach(child => this.scene.attach(child));
+        
+        // Reset emissive on all objects - use fg color with low intensity
+        const fgColor = getThemeColor('--c-fg');
+        this.objects.forEach(o => { 
+            if(o.material.emissive) {
+                o.material.emissive.copy(fgColor);
+                o.material.emissiveIntensity = 0; // No glow when not selected
+            }
+        });
+        
+        this.selection = arr;
+        
+        // Derive highlight color from the selected object's color
+        if(this.selection.length > 0) {
+            const objColor = new THREE.Color(this.selection[0].userData.originalColor);
+            const hsl = { h: 0, s: 0, l: 0 };
+            objColor.getHSL(hsl);
+            
+            // Brighten and saturate for highlight
+            hsl.s = Math.min(1.0, hsl.s * 1.5 + 0.2); // More saturated
+            hsl.l = Math.min(0.8, hsl.l * 1.3 + 0.2); // Brighter
+            
+            const highlightColor = new THREE.Color().setHSL(hsl.h, hsl.s, hsl.l);
+            
+            this.selection.forEach(o => {
+                if(o.material.emissive) {
+                    o.material.emissive.copy(highlightColor);
+                    o.material.emissiveIntensity = 0.4; // Subtle glow
+                }
+            });
+        }
+        
+        if(this.selection.length > 0) {
+            this.selectionBox.position.set(0,0,0);
+            this.selectionBox.rotation.set(0,0,0);
+            this.selectionBox.scale.set(1,1,1);
+            const center = new THREE.Vector3();
+            const box = new THREE.Box3();
+            this.selection.forEach(o => box.expandByObject(o));
+            box.getCenter(center);
+            this.selectionBox.position.copy(center);
+            this.selectionBox.updateMatrixWorld();
+            this.selection.forEach(o => this.selectionBox.attach(o));
+            this.trans.attach(this.selectionBox);
+        } else {
+            this.trans.detach();
+        }
+        if(window.ui) window.ui.updateUI(this.selection);
+    }
+
+    onClick(e) {
+        if(this.trans.dragging) return;
+        this.raycaster.setFromCamera(this.mouse, this.camera);
+        
+        // Workplane
+        if(this.isPlacingWorkplane) {
+            const targets = [...this.objects];
+            if(this.gridPlane) targets.push(this.gridPlane);
+            const hits = this.raycaster.intersectObjects(targets, false);
+            
+            if(hits.length > 0) {
+                const h = hits[0];
+                // If clicking grid while workplane is active, OR clicking grid when no workplane, reset
+                if (h.object === this.gridPlane) {
+                    this.setWorkplane(null, null); 
+                } else {
+                    // Clicking on an object surface - set workplane to that surface
+                    this.setWorkplane(h.point, h.face.normal);
+                }
+            } else {
+                // Clicking empty space - reset workplane
+                this.setWorkplane(null, null);
+            }
+            return;
+        }
+
+        // REWRITTEN MEASURE CLICK HANDLING
+        if(this.measureActive) {
+            const targets = [...this.objects];
+            if(this.gridPlane) targets.push(this.gridPlane);
+            const hits = this.raycaster.intersectObjects(targets, false);
+            
+            if(hits.length > 0) {
+                const hitPoint = hits[0].point.clone();
+                
+                if(!this.measureStartPoint) {
+                    // First click - set start point
+                    this.measureStartPoint = hitPoint;
+                    this.measureCurrentPoint = hitPoint.clone();
+                    window.ui.toast("Click End Point");
+                    this.updateMeasureVisuals();
+                } else if(!this.measureIsLocked) {
+                    // Second click - lock end point
+                    this.measureCurrentPoint = hitPoint;
+                    this.measureIsLocked = true;
+                    const distance = this.measureStartPoint.distanceTo(this.measureCurrentPoint);
+                    window.ui.toast(`Distance: ${distance.toFixed(2)}`);
+                    this.updateMeasureVisuals();
+                } else {
+                    // Third click - restart measurement
+                    this.measureStartPoint = hitPoint;
+                    this.measureCurrentPoint = hitPoint.clone();
+                    this.measureIsLocked = false;
+                    window.ui.toast("Click End Point");
+                    this.updateMeasureVisuals();
+                }
+            }
+            return;
+        }
+
+        // Select
+        const hits = this.raycaster.intersectObjects(this.objects);
+        if(hits.length > 0) {
+            const obj = hits[0].object;
+            if(e.ctrlKey || e.metaKey) {
+                const idx = this.selection.indexOf(obj);
+                const newSel = [...this.selection];
+                if(idx > -1) newSel.splice(idx, 1); else newSel.push(obj);
+                this.setSelection(newSel);
+            } else {
+                if(!this.selection.includes(obj)) this.setSelection([obj]);
+            }
+        } else {
+            this.setSelection([]);
+        }
+    }
+
+    /* ALIGNMENT FUNCTIONS */
+    alignView(direction) {
+        const dir = new THREE.Vector3();
+        this.camera.getWorldDirection(dir);
+        const absX = Math.abs(dir.x);
+        const absZ = Math.abs(dir.z);
+        let axis = 'z', mode = 'min';
+
+        if (absX > absZ) {
+            if (dir.x > 0) {
+                if (direction === 'left') { axis = 'z'; mode = 'min'; }
+                if (direction === 'right') { axis = 'z'; mode = 'max'; }
+                if (direction === 'front') { axis = 'x'; mode = 'min'; }  // Swapped from max
+                if (direction === 'back') { axis = 'x'; mode = 'max'; }   // Swapped from min
+            } else {
+                if (direction === 'left') { axis = 'z'; mode = 'max'; }
+                if (direction === 'right') { axis = 'z'; mode = 'min'; }
+                if (direction === 'front') { axis = 'x'; mode = 'max'; }  // Swapped from min
+                if (direction === 'back') { axis = 'x'; mode = 'min'; }   // Swapped from max
+            }
+        } else {
+            if (dir.z < 0) {
+                if (direction === 'left') { axis = 'x'; mode = 'min'; }
+                if (direction === 'right') { axis = 'x'; mode = 'max'; }
+                if (direction === 'front') { axis = 'z'; mode = 'max'; }  // Swapped from min
+                if (direction === 'back') { axis = 'z'; mode = 'min'; }   // Swapped from max
+            } else {
+                if (direction === 'left') { axis = 'x'; mode = 'max'; }
+                if (direction === 'right') { axis = 'x'; mode = 'min'; }
+                if (direction === 'front') { axis = 'z'; mode = 'min'; }  // Swapped from max
+                if (direction === 'back') { axis = 'z'; mode = 'max'; }   // Swapped from min
+            }
+        }
+        this.alignObjects(axis, mode);
+    }
+
+    nudge(dir) {
+        if(!this.selection.length) return;
+        const camDir = new THREE.Vector3();
+        this.camera.getWorldDirection(camDir);
+        const absX = Math.abs(camDir.x);
+        const absZ = Math.abs(camDir.z);
+        let xMod = 0, zMod = 0;
+        
+        if (absZ > absX) {
+            if (dir === 'left') xMod = (camDir.z < 0) ? -1 : 1;
+            if (dir === 'right') xMod = (camDir.z < 0) ? 1 : -1;
+            if (dir === 'forward') zMod = (camDir.z < 0) ? -1 : 1;
+            if (dir === 'back') zMod = (camDir.z < 0) ? 1 : -1;
+        } else {
+            if (dir === 'left') zMod = (camDir.x < 0) ? 1 : -1;
+            if (dir === 'right') zMod = (camDir.x < 0) ? -1 : 1;
+            if (dir === 'forward') xMod = (camDir.x < 0) ? -1 : 1;
+            if (dir === 'back') xMod = (camDir.x < 0) ? 1 : -1;
+        }
+
+        const step = this.snapTrans > 0 ? this.snapTrans : 1.0;
+        this.selection.forEach(o => {
+            o.position.x += xMod * step;
+            o.position.z += zMod * step;
+            o.updateMatrixWorld();
+        });
+        this.saveState();
+    }
+
+    alignObjects(axis, mode) {
+        if (this.selection.length < 2) return window.ui.toast("Select 2+ Objects");
+        const unionBox = new THREE.Box3();
+        this.selection.forEach(o => { o.updateMatrixWorld(); unionBox.expandByObject(o); });
+
+        let targetVal = 0;
+        if(mode === 'min') targetVal = unionBox.min[axis];
+        else if(mode === 'max') targetVal = unionBox.max[axis];
+        else targetVal = (unionBox.min[axis] + unionBox.max[axis]) / 2;
+
+        this.selection.forEach(o => {
+            const b = new THREE.Box3().setFromObject(o);
+            let currentVal = 0;
+            if(mode === 'min') currentVal = b.min[axis];
+            else if(mode === 'max') currentVal = b.max[axis];
+            else currentVal = (b.min[axis] + b.max[axis]) / 2;
+            const offset = targetVal - currentVal;
+            o.position[axis] += offset;
+            o.updateMatrixWorld();
+        });
+        this.saveState();
+        if(window.ui) { window.ui.closeAllMenus(); window.ui.toast("Aligned"); }
+    }
+
+    dropToFloor() {
+        if(!this.selection.length) return;
+        let groupMinY = Infinity;
+        this.selection.forEach(o => { o.updateMatrixWorld(); const b = new THREE.Box3().setFromObject(o); if(b.min.y < groupMinY) groupMinY = b.min.y; });
+        const offset = -groupMinY;
+        this.selection.forEach(o => { o.position.y += offset; o.updateMatrixWorld(); });
+        this.saveState();
+        if(window.ui) { window.ui.closeAllMenus(); window.ui.toast("Dropped to Floor"); }
+    }
+
+    stack(direction) {
+        if(!this.selection.length) return;
+        const selBox = new THREE.Box3();
+        this.selection.forEach(o => { o.updateMatrixWorld(); selBox.expandByObject(o); });
+        const candidates = this.objects.filter(obj => !this.selection.includes(obj));
+        if(candidates.length === 0) return;
+        let targetY = null;
+        
+        candidates.forEach(obj => {
+            obj.updateMatrixWorld();
+            const b = new THREE.Box3().setFromObject(obj);
+            const overlapX = (selBox.max.x > b.min.x + 0.01 && selBox.min.x < b.max.x - 0.01);
+            const overlapZ = (selBox.max.z > b.min.z + 0.01 && selBox.min.z < b.max.z - 0.01);
+            if (overlapX && overlapZ) {
+                if (direction === 'up') {
+                    if (b.min.y >= selBox.max.y - 0.1) {
+                        if (targetY === null || b.min.y < targetY) targetY = b.min.y;
+                    }
+                } else {
+                    if (b.max.y <= selBox.min.y + 0.1) {
+                        if (targetY === null || b.max.y > targetY) targetY = b.max.y;
+                    }
+                }
+            }
+        });
+
+        if (targetY !== null) {
+            const move = (direction === 'up') ? (targetY - selBox.max.y) : (targetY - selBox.min.y);
+            this.selection.forEach(o => { o.position.y += move; o.updateMatrixWorld(); });
+            this.saveState();
+            if(window.ui) { window.ui.closeAllMenus(); window.ui.toast(direction === 'up' ? "Lifted" : "Dropped"); }
+        } else { if(window.ui) window.ui.toast("No object found"); }
+    }
+
+    setTool(mode) { this.trans.setMode(mode); if(window.ui) window.ui.setToolActive(mode); }
+    toggleHole() {
+        if(!this.selection.length) return;
+        this.selection.forEach(obj => { obj.userData.isHole = !obj.userData.isHole; this.updateVisuals(obj); });
+        if(window.ui) window.ui.updateUI(this.selection); 
+        this.saveState();
+    }
+    setColor(hex) {
+        if(!this.selection.length) return;
+        const val = parseInt(hex.replace('#',''), 16);
+        this.selection.forEach(obj => {
+            obj.userData.originalColor = val;
+            if(!obj.userData.isHole) obj.material.color.setHex(val);
+        });
+    }
+    updateVisuals(obj) {
+        if(obj.userData.isHole) {
+            obj.material.transparent = true; obj.material.opacity = 0.5;
+            obj.material.color.copy(getThemeColor('--c-accent')); // Use accent color instead of hardcoded gray
+            obj.material.roughness = 1;
+        } else {
+            obj.material.transparent = false; obj.material.opacity = 1;
+            obj.material.color.setHex(obj.userData.originalColor);
+        }
+    }
+    group() {
+        if(this.selection.length < 2) return window.ui.toast("Select 2+ Objects");
+        const solids = this.selection.filter(o => !o.userData.isHole);
+        const holes = this.selection.filter(o => o.userData.isHole);
+        if(!solids.length) return window.ui.toast("Need Solid Base");
+        this.setSelection([]);
+        let brush = solids[0].clone();
+        brush.updateMatrixWorld();
+        for(let i=1; i<solids.length; i++) { solids[i].updateMatrixWorld(); brush = this.evaluator.evaluate(brush, solids[i], ADDITION); }
+        for(let h of holes) { h.updateMatrixWorld(); brush = this.evaluator.evaluate(brush, h, SUBTRACTION); }
+        brush.userData = { type: 'group', isHole: false, originalColor: solids[0].userData.originalColor, uuid: THREE.MathUtils.generateUUID(), children: this.selection.map(o => this.serializeObj(o)) };
+        brush.material = new THREE.MeshStandardMaterial({ color: brush.userData.originalColor, roughness: 0.5 });
+        brush.castShadow = true; brush.receiveShadow = true;
+        const selIds = solids.concat(holes).map(o => o.id);
+        const store = new THREE.Group(); store.name = "_originals";
+        for (let i = this.objects.length - 1; i >= 0; i--) {
+            const o = this.objects[i];
+            if(selIds.includes(o.id)) { this.scene.remove(o); this.objects.splice(i, 1); o.visible = false; store.add(o); }
+        }
+        brush.add(store);
+        this.scene.add(brush); this.objects.push(brush); this.setSelection([brush]); 
+        this.saveState(); 
+        if(window.ui) window.ui.toast("Group Created");
+    }
+    ungroup() {
+        if(this.selection.length !== 1) return;
+        const target = this.selection[0];
+        const store = target.children.find(c => c.name === "_originals");
+        if(!store) return window.ui.toast("Not a Group");
+        this.setSelection([]); 
+        const newObjects = [];
+        [...store.children].forEach(c => {
+            c.visible = true; c.position.applyMatrix4(target.matrixWorld); c.quaternion.premultiply(target.quaternion); c.scale.multiply(target.scale);
+            this.scene.add(c); this.objects.push(c); newObjects.push(c);
+        });
+        this.scene.remove(target); this.objects = this.objects.filter(o => o !== target);
+        this.setSelection(newObjects); 
+        this.saveState(); 
+        if(window.ui) window.ui.toast("Ungrouped");
+    }
+    duplicate() {
+        if(!this.selection.length) return;
+        this.trans.detach(); const clones = [];
+        this.selection.forEach(o => {
+            const c = o.clone();
+            c.userData = JSON.parse(JSON.stringify(o.userData)); c.userData.uuid = THREE.MathUtils.generateUUID();
+            c.material = o.material.clone();
+            if(o.userData.type === 'import') c.geometry = o.geometry.clone();
+            c.position.x += 5; this.scene.add(c); this.objects.push(c); clones.push(c);
+        });
+        this.setSelection(clones); this.saveState(); if(window.ui) window.ui.toast("Duplicated");
+    }
+    delete() {
+        if(!this.selection.length) return;
+        this.trans.detach();
+        const toDelete = [...this.selection];
+        toDelete.forEach(obj => { obj.removeFromParent(); this.objects = this.objects.filter(x => x !== obj); });
+        this.selection = []; this.selectionBox.position.set(0,0,0); this.selectionBox.rotation.set(0,0,0); this.selectionBox.scale.set(1,1,1);
+        this.saveState(); if(window.ui) window.ui.updateUI([]);
+    }
+    serializeObj(o) {
+        o.updateMatrixWorld();
+        const data = { type: o.userData.type, params: o.userData.params, dims: o.userData.dims, color: o.userData.originalColor, isHole: o.userData.isHole, matrix: o.matrixWorld.toArray(), uuid: o.userData.uuid };
+        if(o.userData.type === 'import') data.geometryData = o.geometry.toJSON();
+        if(o.userData.type === 'group') {
+             const store = o.children.find(c => c.name === "_originals");
+             if(store) data.children = store.children.map(child => this.serializeObj(child));
+             else data.children = o.userData.children || [];
+        }
+        return data;
+    }
+    saveState() { 
+        const state = this.objects.map(o => this.serializeObj(o));
+        const selectionUUIDs = this.selection.map(o => o.userData.uuid);
+        const stateData = { objects: state, selection: selectionUUIDs };
+        const json = JSON.stringify(stateData);
+        
+        // Don't save if state hasn't changed
+        if(this.historyIdx >= 0 && this.history[this.historyIdx] === json) return;
+        
+        // Save to localStorage with settings included
+        if(window.io) {
+            const projectData = {
+                version: "1.0",
+                objects: state,
+                settings: {
+                    gridSizeX: this.gridSizeX,
+                    gridSizeZ: this.gridSizeZ,
+                    snapTrans: this.snapTrans,
+                    snapRot: this.snapRot
+                }
+            };
+            window.io.saveLocal(JSON.stringify(projectData));
+        }
+        
+        // Clear any future states if we're not at the end
+        this.history = this.history.slice(0, this.historyIdx + 1);
+        this.history.push(json);
+        this.historyIdx++;
+        
+        // Keep history at reasonable size
+        if(this.history.length > 50) { 
+            this.history.shift(); 
+            this.historyIdx--; 
+        }
+    }
+    undo() { 
+        if(this.historyIdx <= 0) {
+            if(window.ui) window.ui.toast("Nothing to Undo");
+            return;
+        }
+        this.historyIdx--;
+        try {
+            this.restoreState(this.history[this.historyIdx]);
+            if(window.ui) window.ui.toast("Undo");
+        } catch(e) {
+            console.error("Undo failed:", e);
+            this.historyIdx++; // Restore index on failure
+            if(window.ui) window.ui.toast("Undo Failed");
+        }
+    }
+    
+    redo() { 
+        if(this.historyIdx >= this.history.length - 1) {
+            if(window.ui) window.ui.toast("Nothing to Redo");
+            return;
+        }
+        this.historyIdx++;
+        try {
+            this.restoreState(this.history[this.historyIdx]);
+            if(window.ui) window.ui.toast("Redo");
+        } catch(e) {
+            console.error("Redo failed:", e);
+            this.historyIdx--; // Restore index on failure
+            if(window.ui) window.ui.toast("Redo Failed");
+        }
+    }
+    restoreState(jsonStr) { 
+        const stateData = JSON.parse(jsonStr);
+        const state = stateData.objects || stateData; // Backward compatibility
+        const selectionUUIDs = stateData.selection || [];
+        
+        // Clear current scene
+        this.setSelection([]); 
+        this.objects.forEach(o => this.scene.remove(o)); 
+        this.objects = []; 
+        
+        // Rebuild scene
+        this.loadSceneData(state); 
+        
+        // Restore selection by UUID
+        if(selectionUUIDs.length > 0) {
+            const selectedObjects = this.objects.filter(o => 
+                selectionUUIDs.includes(o.userData.uuid)
+            );
+            if(selectedObjects.length > 0) {
+                this.setSelection(selectedObjects);
+            }
+        }
+        
+        // Save to local storage (just the objects, not selection)
+        if(window.io) window.io.saveLocal(JSON.stringify(state));
+    }
+    getSceneData() { 
+        return {
+            version: "1.0",
+            objects: this.objects.map(o => this.serializeObj(o)),
+            settings: {
+                gridSizeX: this.gridSizeX,
+                gridSizeZ: this.gridSizeZ,
+                snapTrans: this.snapTrans,
+                snapRot: this.snapRot
+            }
+        };
+    }
+    loadSceneData(data) {
+        // Handle both new format (with settings) and old format (just array)
+        const objects = data.objects || data;
+        const settings = data.settings || {};
+        
+        // Restore project settings if available
+        if(settings.gridSizeX !== undefined) {
+            this.gridSizeX = settings.gridSizeX;
+            this.gridSizeZ = settings.gridSizeZ;
+            this.snapTrans = settings.snapTrans;
+            this.snapRot = settings.snapRot;
+            
+            // Apply settings to UI and engine
+            this.setSnap(this.snapTrans, 'trans');
+            this.setSnap(this.snapRot, 'rot');
+            this.regenerateGrid();
+            
+            // Update UI inputs
+            if(window.ui) window.ui.updateSettingsInputs();
+        }
+        
+        const build = (d) => {
+             let obj;
+             if(d.type === 'group') {
+                 const kids = d.children.map(kd => build(kd)).filter(k=>k);
+                 const solids = kids.filter(k => !k.userData.isHole);
+                 const holes = kids.filter(k => k.userData.isHole);
+                 if(solids.length) {
+                     let brush = solids[0].clone();
+                     for(let i=1; i<solids.length; i++) brush = this.evaluator.evaluate(brush, solids[i], ADDITION);
+                     for(let h of holes) brush = this.evaluator.evaluate(brush, h, SUBTRACTION);
+                     obj = brush;
+                     obj.userData = { type: 'group', isHole: d.isHole, originalColor: d.color, uuid: d.uuid, children: d.children };
+                     obj.material = new THREE.MeshStandardMaterial({ color: d.color, roughness:0.5 });
+                     obj.castShadow = true; obj.receiveShadow = true;
+                     const store = new THREE.Group(); store.name = "_originals"; kids.forEach(k => { k.visible = false; store.add(k); }); obj.add(store);
+                     obj.matrix.fromArray(d.matrix); obj.matrix.decompose(obj.position, obj.quaternion, obj.scale);
+                 }
+             } else {
+                 let geo;
+                 if(d.type === 'import') { if(d.geometryData) try { geo = this.geoLoader.parse(d.geometryData); } catch(e) {} if(!geo) geo = this.geomCache[d.uuid]; }
+                 if(d.type !== 'import') { this.add(d.type, { params: d.params, dims: d.dims, color: d.color, isHole: d.isHole, uuid: d.uuid, skipSelect: true }); obj = this.objects.pop(); this.scene.remove(obj); }
+                 else if (geo) { this.add('import', { geometry: geo, color: d.color, isHole: d.isHole, uuid: d.uuid, skipSelect: true }); obj = this.objects.pop(); this.scene.remove(obj); }
+                 if(obj) { obj.matrix.fromArray(d.matrix); obj.matrix.decompose(obj.position, obj.quaternion, obj.scale); }
+             }
+             return obj;
+        };
+        objects.forEach(d => { const g = build(d); if(g) { this.scene.add(g); this.objects.push(g); } });
+    }
+    animate() { 
+        requestAnimationFrame(() => this.animate()); 
+        this.orbit.update(); 
+        
+        // Update Measure Label Position dynamically
+        if(this.measureActive && this.measureStartPoint && this.measureCurrentPoint) {
+            this.updateMeasureLabelPosition(this.measureStartPoint, this.measureCurrentPoint);
+        }
+
+        this.renderer.render(this.scene, this.camera); 
+    }
+}
+
+class IO {
+    constructor() { 
+        this.input = document.getElementById('file-input'); 
+        this.input.addEventListener('change', e => this.handleFile(e)); 
+        this.importMode = false;
+    }
+    
+    saveLocal(dataOrJson) { 
+        // Accept either already-formatted project data or JSON string
+        let projectData;
+        if(typeof dataOrJson === 'string') {
+            projectData = JSON.parse(dataOrJson);
+        } else {
+            projectData = dataOrJson;
+        }
+        localStorage.setItem('polylibre_autosave', JSON.stringify(projectData));
+    }
+    
+    clearWorkspace() {
+        if(confirm("Are you sure? This will delete your current scene and browser autosave.")) {
+            localStorage.removeItem('polylibre_autosave');
+            if(window.app) {
+                window.app.setSelection([]);
+                window.app.objects.forEach(o => window.app.scene.remove(o));
+                window.app.objects = [];
+                window.app.history = [];
+                window.app.historyIdx = -1;
+                window.app.add('box'); 
+                window.app.saveState();
+            }
+            if(window.ui) window.ui.toggleSettings();
+            if(window.ui) window.ui.toast("Workspace Cleared");
+        }
+    }
+
+    openProject() { 
+        this.importMode = false;
+        this.input.accept = ".polyproj"; 
+        this.input.click(); 
+    }
+
+    triggerImport() { 
+        this.importMode = true;
+        this.input.accept = ".stl,.obj,.polyproj"; 
+        this.input.click(); 
+    }
+
+    saveProject() { 
+        if(!window.app) return;
+        const json = JSON.stringify(window.app.getSceneData());
+        const b = new Blob([json], {type:'application/json'}); 
+        const l = document.createElement('a'); 
+        l.href = URL.createObjectURL(b); 
+        l.download = 'project.polyproj'; 
+        l.click(); 
+        if(window.ui) window.ui.toast("Project Downloaded"); 
+    }
+
+    handleFile(e) { 
+        const f = e.target.files[0]; 
+        if(!f) return; 
+        const u = URL.createObjectURL(f); 
+        const x = f.name.split('.').pop().toLowerCase(); 
+        
+        if(x === 'polyproj') { 
+            const r = new FileReader(); 
+            r.onload = ev => {
+                const json = ev.target.result;
+                try {
+                    const d = JSON.parse(json);
+                    if(window.app) {
+                        if(!this.importMode) {
+                            window.app.setSelection([]);
+                            window.app.objects.forEach(o => window.app.scene.remove(o));
+                            window.app.objects = [];
+                        }
+                        window.app.loadSceneData(d);
+                        window.app.saveState();
+                        if(window.ui) window.ui.toast(this.importMode ? "Project Merged" : "Project Loaded");
+                    }
+                } catch(e) { console.error(e); }
+            }; 
+            r.readAsText(f); 
+            return; 
+        } 
+        
+        const fin = (g)=>{ 
+            g.computeVertexNormals(); 
+            g.computeBoundingBox(); 
+            const c = new THREE.Vector3(); 
+            g.boundingBox.getCenter(c); 
+            g.translate(-c.x,-c.y,-c.z); 
+            g.translate(0,(g.boundingBox.max.y-g.boundingBox.min.y)/2,0); 
+            window.app.add('import',{geometry:g}); 
+            if(window.ui) window.ui.toast("Imported"); 
+        }; 
+        
+        if(x==='stl') new STLLoader().load(u, fin); 
+        else if(x==='obj') new OBJLoader().load(u, o=>{o.traverse(c=>{if(c.isMesh) fin(c.geometry)})}); 
+        
+        this.input.value=''; 
+    }
+    
+    async exportSTL() {
+        if(!window.app) return;
+        const cur = [...window.app.selection]; window.app.setSelection([]); const s=[], h=[]; window.app.objects.forEach(o=>{ if(o.visible) (o.userData.isHole?h:s).push(o); });
+        if(!s.length) { window.app.setSelection(cur); return window.ui ? window.ui.toast("Empty Scene") : null; }
+        if(window.ui) window.ui.toast("Processing..."); await new Promise(r=>setTimeout(r,50));
+        try { let b = s[0].clone(); b.updateMatrixWorld(); for(let i=1;i<s.length;i++) { s[i].updateMatrixWorld(); b = window.app.evaluator.evaluate(b, s[i], ADDITION); } for(const hl of h) { hl.updateMatrixWorld(); b = window.app.evaluator.evaluate(b, hl, SUBTRACTION); }
+        const r = new STLExporter().parse(b); const l = document.createElement('a'); l.href = URL.createObjectURL(new Blob([r],{type:'text/plain'})); l.download = 'polyforge.stl'; l.click(); if(window.ui) window.ui.toast("Exported"); } catch(e){ console.error(e); if(window.ui) window.ui.toast("Failed"); } window.app.setSelection(cur);
+    }
+}
+
+class UI {
+    constructor() { 
+        this.haptics = true; this.isDark = false; this.separateDark = true;
+        // Palettes define logical colors. 
+        // HL (Highlight) will be DERIVED from FG color
+        this.palettes = { 
+            light: { bg: '#FFFFFF', fg: '#000000', acc: '#767676' }, 
+            dark:  { bg: '#181818', fg: '#FFFFFF', acc: '#888888' } 
+        };
+        this.loadThemeFromCookies();
+        this.initTheme();
+    }
+    
+    // Cookie utilities
+    setCookie(name, value, days = 365) {
+        const expires = new Date(Date.now() + days * 864e5).toUTCString();
+        document.cookie = `${name}=${encodeURIComponent(value)}; expires=${expires}; path=/; SameSite=Lax`;
+    }
+    
+    getCookie(name) {
+        return document.cookie.split('; ').reduce((r, v) => {
+            const parts = v.split('=');
+            return parts[0] === name ? decodeURIComponent(parts[1]) : r;
+        }, '');
+    }
+    
+    loadThemeFromCookies() {
+        try {
+            const savedTheme = this.getCookie('polylibre_theme');
+            if(savedTheme) {
+                const theme = JSON.parse(savedTheme);
+                this.isDark = theme.isDark || false;
+                this.separateDark = theme.separateDark !== undefined ? theme.separateDark : true;
+                if(theme.palettes) {
+                    this.palettes = theme.palettes;
+                }
+            }
+        } catch(e) {
+            console.warn("Failed to load theme from cookies:", e);
+        }
+    }
+    
+    saveThemeToCookies() {
+        const theme = {
+            isDark: this.isDark,
+            separateDark: this.separateDark,
+            palettes: this.palettes
+        };
+        this.setCookie('polylibre_theme', JSON.stringify(theme));
+    }
+    initTheme() { this.applyPalette(this.palettes.light); document.getElementById('mode-btn').innerText = this.isDark ? "Dark" : "Light"; }
+    toggleThemeMode() { this.isDark = !this.isDark; document.getElementById('mode-btn').innerText = this.isDark ? "Dark" : "Light"; this.refreshPalette(); this.saveThemeToCookies(); }
+    toggleSeparatePalette() { this.separateDark = document.getElementById('separate-palette-toggle').checked; this.refreshPalette(); this.saveThemeToCookies(); }
+    refreshPalette() {
+        let p = (this.isDark) ? (this.separateDark ? this.palettes.dark : { bg: this.palettes.light.fg, fg: this.palettes.light.bg, acc: this.palettes.light.acc }) : this.palettes.light;
+        this.applyPalette(p);
+        document.getElementById('tp-primary').value = p.bg; document.getElementById('tp-secondary').value = p.fg; document.getElementById('tp-accent').value = p.acc;
+    }
+    updatePalette(key, val) { const targetMode = (this.isDark && this.separateDark) ? 'dark' : 'light'; this.palettes[targetMode][key] = val; this.refreshPalette(); this.saveThemeToCookies(); }
+    
+    // Injects CSS Variables - ALL COLORS DERIVED FROM PALETTE
+    applyPalette(p) {
+        const root = document.documentElement.style;
+        root.setProperty('--c-bg', p.bg); 
+        root.setProperty('--c-fg', p.fg); 
+        root.setProperty('--c-accent', p.acc);
+        
+        // DERIVE highlight color from fg color (saturate and slightly shift hue)
+        const fgColor = new THREE.Color(p.fg);
+        const fgHsl = { h: 0, s: 0, l: 0 };
+        fgColor.getHSL(fgHsl);
+        
+        // Make highlight more saturated and vibrant
+        const hlHsl = {
+            h: (fgHsl.h + 0.55) % 1.0, // Shift hue significantly (blue-ish for black/white)
+            s: Math.max(0.8, fgHsl.s), // High saturation
+            l: 0.55 // Mid-range brightness
+        };
+        
+        const hlColor = new THREE.Color().setHSL(hlHsl.h, hlHsl.s, hlHsl.l);
+        root.setProperty('--c-highlight', '#' + hlColor.getHexString());
+        
+        // DERIVE workplane color from highlight (slightly adjusted)
+        const wpHsl = {
+            h: (hlHsl.h + 0.08) % 1.0, // Shift hue slightly from highlight
+            s: Math.min(1.0, hlHsl.s * 1.1),
+            l: Math.min(0.65, hlHsl.l * 1.1)
+        };
+        
+        const wpColor = new THREE.Color().setHSL(wpHsl.h, wpHsl.s, wpHsl.l);
+        root.setProperty('--c-workplane', '#' + wpColor.getHexString());
+
+        if(window.app) window.app.updateThemeColors();
+    }
+    
+    toggleMenu(id) { ['shape-menu', 'align-menu'].forEach(mid => { if(mid !== id) document.getElementById(mid).classList.remove('show'); }); document.getElementById(id).classList.toggle('show'); if(id === 'shape-menu') document.getElementById('btn-add').classList.toggle('active'); if(id === 'align-menu') document.getElementById('btn-align').classList.toggle('active'); }
+    closeAllMenus() { document.getElementById('shape-menu').classList.remove('show'); document.getElementById('btn-add').classList.remove('active'); document.getElementById('align-menu').classList.remove('show'); document.getElementById('btn-align').classList.remove('active'); }
+    toggleSettings() { document.getElementById('settings-modal').classList.toggle('open'); }
+    toggleShortcuts() { document.getElementById('shortcuts-modal').classList.toggle('open'); }
+    toggleHaptics() { this.haptics = !this.haptics; }
+    
+    updateSettingsInputs() {
+        // Update settings UI to reflect loaded values
+        if(window.app) {
+            const gridSnapInput = document.getElementById('grid-snap-input');
+            const angleSnapInput = document.getElementById('angle-snap-input');
+            if(gridSnapInput) gridSnapInput.value = window.app.snapTrans;
+            if(angleSnapInput) angleSnapInput.value = window.app.snapRot;
+        }
+    }
+    setToolActive(mode) { ['translate','rotate','scale'].forEach(m => document.getElementById('tool-'+m).classList.toggle('active', m===mode)); }
+    updateUI(sel) {
+        const panel = document.getElementById('prop-panel');
+        if(sel.length > 0) {
+            document.getElementById('prop-hole-check').checked = sel[0].userData.isHole;
+            if(sel[0].userData.originalColor) document.getElementById('prop-col-picker').value = '#' + new THREE.Color(sel[0].userData.originalColor).getHexString();
+            if(this.haptics && navigator.vibrate) navigator.vibrate(5);
+        }
+        if(sel.length === 1) { panel.classList.add('show'); window.app.trans.addEventListener('change', ()=>window.ui.updatePanelValues(sel[0])); this.updatePanelValues(sel[0]); this.buildParamInputs(sel[0]); } else { panel.classList.remove('show'); }
+    }
+    updatePanelValues(obj) {
+        document.getElementById('p-px').value = obj.position.x.toFixed(2); document.getElementById('p-py').value = obj.position.y.toFixed(2); document.getElementById('p-pz').value = obj.position.z.toFixed(2);
+        document.getElementById('p-rx').value = THREE.MathUtils.radToDeg(obj.rotation.x).toFixed(1); document.getElementById('p-ry').value = THREE.MathUtils.radToDeg(obj.rotation.y).toFixed(1); document.getElementById('p-rz').value = THREE.MathUtils.radToDeg(obj.rotation.z).toFixed(1);
+        document.getElementById('p-sx').value = obj.scale.x.toFixed(2); document.getElementById('p-sy').value = obj.scale.y.toFixed(2); document.getElementById('p-sz').value = obj.scale.z.toFixed(2);
+    }
+    buildParamInputs(obj) {
+        const div = document.getElementById('geom-inputs'); div.innerHTML = ''; const sect = document.getElementById('geom-section');
+        if (!obj.userData.params) { sect.style.display = 'none'; return; } sect.style.display = 'block';
+        for (const [key, val] of Object.entries(obj.userData.params)) {
+            const row = document.createElement('div'); row.className = 'prop-row';
+            const label = document.createElement('div'); label.className = 'prop-label'; label.innerText = SHAPE_LABELS[key] || key.charAt(0).toUpperCase() + key.slice(1);
+            const inputs = document.createElement('div'); inputs.className = 'prop-inputs';
+            const inp = document.createElement('input'); inp.className = 'prop-input';
+            if(typeof val === 'string') { inp.type = 'text'; inp.value = val; inp.style.textAlign = 'right'; } else { inp.type = 'number'; inp.value = val; if (['segments', 'points', 'widthSegments', 'heightSegments', 'radialSegments', 'tubularSegments'].includes(key)) { inp.step = 1; } else { inp.step = 0.5; } }
+            inp.onchange = (e) => { let newVal = e.target.value; if(inp.type === 'number') newVal = parseFloat(newVal); if(window.app) { window.app.updateGeometry(obj, { [key]: newVal }); window.app.saveState(); } };
+            inputs.appendChild(inp); row.appendChild(label); row.appendChild(inputs); div.appendChild(row);
+        }
+    }
+    toast(msg) { const t = document.getElementById('toast'); t.innerHTML = msg; t.classList.add('show'); setTimeout(() => t.classList.remove('show'), 3000); }
+}
+
+try {
+    window.ui = new UI();
+    window.io = new IO();
+    window.app = new App();
+    window.ui.refreshPalette();
+    window.app.start(); 
+} catch(e) { logErrorToScreen(e.message, 'RUNTIME'); }
+</script>
+</body>
+</html>
